@@ -34,7 +34,7 @@ router.post(
         });
       }
 
-      const clientUrl = process.env.CLIENT_URL;
+      const clientUrl = process.env.CLIENT_URL?.replace(/\/$/, "");
 
       if (!clientUrl) {
         return res.status(500).json({
@@ -133,7 +133,7 @@ router.post(
         success_url:
           `${clientUrl}/vendor/premium/success?session_id={CHECKOUT_SESSION_ID}`,
 
-        cancel_url: `${clientUrl}/vendor/premium`,
+        cancel_url: `${clientUrl}/vendor/dashboard`,
       });
 
       return res.status(200).json({
@@ -150,5 +150,53 @@ router.post(
     }
   }
 );
+
+// Authoritative Premium status for the frontend. The webhook is the only
+// writer of Premium state; this endpoint only reads it back from MongoDB.
+router.get("/subscription-status", verifySession, async (req, res) => {
+  try {
+    const userId = String(req.user.id);
+
+    const filters = [{ id: userId }, { _id: userId }];
+
+    if (ObjectId.isValid(userId) && String(new ObjectId(userId)) === userId) {
+      filters.unshift({ _id: new ObjectId(userId) });
+    }
+
+    const user = await getDB()
+      .collection("user")
+      .findOne(
+        { $or: filters },
+        {
+          projection: {
+            isPremium: 1,
+            subscriptionStatus: 1,
+            stripeSubscriptionId: 1,
+          },
+        }
+      );
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "Vendor account not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      isPremium: user.isPremium === true,
+      subscriptionStatus: user.subscriptionStatus || null,
+      stripeSubscriptionId: user.stripeSubscriptionId || null,
+    });
+  } catch (error) {
+    console.error("Subscription status error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load subscription status.",
+    });
+  }
+});
 
 export default router;

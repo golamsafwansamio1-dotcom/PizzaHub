@@ -31,8 +31,13 @@ export default function VendorDashboard() {
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState(emptyForm);
   const [imagePreview, setImagePreview] = useState("");
+  const [premiumStatus, setPremiumStatus] = useState(null);
 
-  const isPremium = session?.user?.isPremium === true;
+  // MongoDB state (written by the Stripe webhook) is authoritative.
+  // The session value is only a fallback for older backend deployments.
+  const isPremium = premiumStatus
+    ? premiumStatus.isPremium === true
+    : session?.user?.isPremium === true;
 
   // Load Vendor Menu
   const fetchMyMenu = async () => {
@@ -40,15 +45,25 @@ export default function VendorDashboard() {
       setLoading(true);
       setError("");
 
-      const response = await fetch(
-        `${API_URL}/api/vendor/my-menu`,
-        { credentials: "include" }
-      );
+      const [menuResponse, statusResponse] = await Promise.all([
+        fetch(`${API_URL}/api/vendor/my-menu`, { credentials: "include" }),
+        fetch(`${API_URL}/api/stripe/subscription-status`, {
+          credentials: "include",
+        }),
+      ]);
 
-      const data = await response.json();
+      const data = await menuResponse.json();
 
-      if (!response.ok) {
+      if (!menuResponse.ok) {
         throw new Error(data.message || "Failed to load menu.");
+      }
+
+      if (statusResponse.ok) {
+        const statusData = await statusResponse.json();
+
+        if (statusData.success) {
+          setPremiumStatus(statusData);
+        }
       }
 
       setMenuItems(data.data || []);
@@ -388,6 +403,12 @@ export default function VendorDashboard() {
               <p className="mt-3 text-lg font-bold text-orange-600">
                 $4.99 / month
               </p>
+
+              {premiumStatus?.subscriptionStatus && (
+                <p className="mt-2 text-sm text-gray-500">
+                  Subscription status: {premiumStatus.subscriptionStatus}
+                </p>
+              )}
 
               {isPremium && (
                 <span className="mt-3 inline-block rounded-full bg-green-100 px-4 py-2 text-sm font-bold text-green-700">
