@@ -4,22 +4,11 @@ import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 import {
   verifySession,
+  verifyCustomer,
   verifyVendor,
 } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
-
-// Customer Only Middleware
-const verifyCustomer = (req, res, next) => {
-  if (req.user?.role !== "customer") {
-    return res.status(403).json({
-      success: false,
-      message: "Access denied. Customer only.",
-    });
-  }
-
-  next();
-};
 
 // Create New Order
 router.post("/", verifySession, verifyCustomer, async (req, res) => {
@@ -150,6 +139,78 @@ router.get(
   }
 );
 
+// Cancel a Customer's Own Pending Order
+router.patch(
+  "/:id/cancel",
+  verifySession,
+  verifyCustomer,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID.",
+        });
+      }
+
+      const db = getDB();
+      const order = await db.collection("orders").findOne({
+        _id: new ObjectId(id),
+        customerId: req.user.id,
+      });
+
+      if (!order) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found.",
+        });
+      }
+
+      if (order.status !== "pending") {
+        return res.status(409).json({
+          success: false,
+          message:
+            "Only pending orders can be cancelled. Please contact support for this order.",
+        });
+      }
+
+      await db.collection("orders").updateOne(
+        { _id: new ObjectId(id), customerId: req.user.id },
+        {
+          $set: {
+            status: "cancelled",
+            "items.$[item].status": "cancelled",
+            cancelledAt: new Date(),
+            updatedAt: new Date(),
+            cancelledBy: req.user.id,
+          },
+        },
+        { arrayFilters: [{ "item.status": "pending" }] }
+      );
+
+      const updatedOrder = await db.collection("orders").findOne({
+        _id: new ObjectId(id),
+        customerId: req.user.id,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "Order cancelled successfully.",
+        data: updatedOrder,
+      });
+    } catch (error) {
+      console.error("Cancel order error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to cancel order.",
+      });
+    }
+  }
+);
+
 // Get Vendor's Orders
 router.get(
   "/vendor-orders",
@@ -275,6 +336,47 @@ router.patch(
       res.status(500).json({
         success: false,
         message: "Failed to update order status.",
+      });
+    }
+  }
+);
+
+// Get One of the Customer's Own Orders (order details + status tracking).
+// Kept last so it never shadows /vendor-orders or /my-orders.
+router.get(
+  "/:id",
+  verifySession,
+  verifyCustomer,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID.",
+        });
+      }
+
+      const order = await getDB().collection("orders").findOne({
+        _id: new ObjectId(id),
+        customerId: req.user.id,
+      });
+
+      if (!order) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found.",
+        });
+      }
+
+      return res.status(200).json({ success: true, data: order });
+    } catch (error) {
+      console.error("Get order details error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load order details.",
       });
     }
   }

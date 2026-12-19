@@ -3,7 +3,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { authClient } from "@/lib/auth-client";
+
+import { authClient, getSession } from "@/lib/auth-client";
+import { getDashboardPath } from "@/lib/roles";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -17,7 +19,10 @@ export default function LoginPage() {
     const params = new URLSearchParams(window.location.search);
     const oauthError = params.get("error");
     if (oauthError) {
-      setError("Google sign-in failed. Please try again.");
+      // Defer the state update so the effect body stays side-effect free.
+      queueMicrotask(() =>
+        setError("Google sign-in failed. Please try again.")
+      );
       // Clean the URL so the message doesn't persist on refresh.
       window.history.replaceState({}, "", "/login");
     }
@@ -46,7 +51,16 @@ export default function LoginPage() {
         return;
       }
 
-      window.location.assign("/");
+      // Read the role from the new session (MongoDB-backed), never from a form.
+      const session = await getSession();
+      const role = session?.data?.user?.role || data.user?.role;
+
+      if (!session?.data?.user) {
+        setError("Session could not be created. Please try again.");
+        return;
+      }
+
+      window.location.assign(getDashboardPath(role));
     } catch (err) {
       console.error("Email Login Error:", err);
       setError("Something went wrong. Please try again.");
@@ -62,10 +76,10 @@ export default function LoginPage() {
     try {
       setGoogleLoading(true);
 
-      // callbackURL must be an absolute URL on the frontend origin that is
-      // allowed by Better Auth trustedOrigins. Better Auth will redirect here
-      // after a successful OAuth callback.
-      const callbackURL = `${window.location.origin}/`;
+      // The state cookie is validated by Better Auth (CSRF/OAuth state checks
+      // stay enabled). The callback lands on a frontend route that resolves
+      // the real DB role and forwards to the matching dashboard.
+      const callbackURL = `${window.location.origin}/dashboard`;
 
       const { error } = await authClient.signIn.social({
         provider: "google",
@@ -177,7 +191,7 @@ export default function LoginPage() {
 
         {/* Register */}
         <p className="mt-6 text-center text-sm text-gray-600">
-          Don't have an account?{" "}
+          Don&apos;t have an account?{" "}
           <Link
             href="/register"
             className="font-semibold text-orange-600 hover:underline"

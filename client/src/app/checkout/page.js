@@ -1,9 +1,10 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/lib/auth-client";
+import { SERVER_URL as API_URL } from "@/lib/config";
 
 export default function CheckoutPage() {
   const { data: session, isPending } = useSession();
@@ -15,15 +16,13 @@ export default function CheckoutPage() {
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState(false);
 
-  const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL;
-
   // Load Cart From MongoDB
-  const loadCart = async () => {
+  const loadCart = useCallback(async () => {
     try {
       setCartLoading(true);
       setMessage("");
 
-      const response = await fetch(`${SERVER_URL}/api/cart`, {
+      const response = await fetch(`${API_URL}/api/cart`, {
         method: "GET",
         credentials: "include",
       });
@@ -41,19 +40,21 @@ export default function CheckoutPage() {
     } finally {
       setCartLoading(false);
     }
-  };
+  }, []);
 
   // Load Cart After Login
   useEffect(() => {
-    if (!isPending) {
-      if (session?.user) {
-        loadCart();
-      } else {
-        setCart([]);
-        setCartLoading(false);
+    queueMicrotask(() => {
+      if (!isPending) {
+        if (session?.user) {
+          loadCart();
+        } else {
+          setCart([]);
+          setCartLoading(false);
+        }
       }
-    }
-  }, [session, isPending]);
+    });
+  }, [session, isPending, loadCart]);
 
   // Calculate Total
   const totalPrice = cart.reduce((total, item) => {
@@ -98,7 +99,7 @@ export default function CheckoutPage() {
       }));
 
       // Create Order
-      const response = await fetch(`${SERVER_URL}/api/orders`, {
+      const response = await fetch(`${API_URL}/api/orders`, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -120,7 +121,7 @@ export default function CheckoutPage() {
       let clearMessage = "";
 
       try {
-        const clearResponse = await fetch(`${SERVER_URL}/api/cart`, {
+        const clearResponse = await fetch(`${API_URL}/api/cart`, {
           method: "DELETE",
           credentials: "include",
         });
@@ -141,6 +142,7 @@ export default function CheckoutPage() {
       }
 
       setCart([]);
+      window.dispatchEvent(new Event("pizzahub:cart-changed"));
       setSuccess(true);
 
       setMessage(
@@ -184,12 +186,25 @@ export default function CheckoutPage() {
           Login
         </Link>
 
-        <a
+        <Link
           href="/"
           className="mt-4 text-orange-600 font-semibold"
         >
           Back to Home
-        </a>
+        </Link>
+      </div>
+    );
+  }
+
+  if (session.user.role !== "customer") {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-gray-100 px-5">
+        <h1 className="text-2xl font-bold text-gray-800">
+          Customers Only
+        </h1>
+        <p className="text-gray-500">
+          Only Customer accounts can place orders.
+        </p>
       </div>
     );
   }
@@ -207,12 +222,12 @@ export default function CheckoutPage() {
             {message}
           </p>
 
-          <a
+          <Link
             href="/"
             className="inline-block mt-6 bg-orange-500 hover:bg-orange-600 text-white px-6 py-3 rounded-lg"
           >
             Back to Home
-          </a>
+          </Link>
 
           <Link
             href="/my-orders"
@@ -239,12 +254,12 @@ export default function CheckoutPage() {
               Your cart is empty.
             </p>
 
-            <a
+            <Link
               href="/"
               className="bg-orange-500 hover:bg-orange-600 text-white px-6 py-3 rounded-lg"
             >
               Browse Pizzas
-            </a>
+            </Link>
           </div>
         ) : (
           <>

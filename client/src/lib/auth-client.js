@@ -1,13 +1,12 @@
 import { createAuthClient } from "better-auth/react";
 
-const serverURL = process.env.NEXT_PUBLIC_SERVER_URL?.replace(/\/$/, "");
+import { SERVER_URL } from "./config";
 
 export const authClient = createAuthClient({
-  // Points to the Express backend where Better Auth is mounted (e.g. http://localhost:5000 or https://...vercel.app)
-  baseURL: serverURL,
-
+  // Always the Express backend where Better Auth is mounted.
+  baseURL: SERVER_URL,
   fetchOptions: {
-    // Required so the browser sends/receives Better Auth cookies across origins.
+    // Required so the browser sends/receives Better Auth cookies cross-origin.
     credentials: "include",
   },
 });
@@ -17,4 +16,6 @@ export const {
   signUp,
   signOut,
   useSession,
+  getSession,
+  updateUser,
 } = authClient;

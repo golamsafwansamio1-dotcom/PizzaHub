@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+
 import { signOut } from "@/lib/auth-client";
 
 export default function LogoutPage() {
@@ -17,8 +18,8 @@ export default function LogoutPage() {
 
       await signOut();
 
-      router.replace("/login");
-      router.refresh();
+      // Full reload clears any cached session state in all mounted components.
+      window.location.assign("/login");
     } catch (err) {
       console.error("Logout error:", err);
       setError("Logout failed. Please try again.");

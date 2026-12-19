@@ -36,9 +36,18 @@ if (!process.env.CLIENT_URL) {
 
 const isProduction = process.env.NODE_ENV === "production";
 
+// Public production frontend. Kept as an explicit trusted origin so OAuth
+// callbacks and error redirects always return to the frontend, even if a
+// local/dev CLIENT_URL is being used while testing against production.
+const PRODUCTION_CLIENT_URL = "https://pizzahub-client-one-mu.vercel.app";
+
 // Normalize URLs to avoid trailing-slash mismatches in origin/callback checks.
 const clientURL = process.env.CLIENT_URL.replace(/\/$/, "");
 const authBaseURL = process.env.BETTER_AUTH_URL.replace(/\/$/, "");
+
+const trustedOrigins = [
+  ...new Set([clientURL, PRODUCTION_CLIENT_URL, "http://localhost:3000"]),
+];
 
 // Guard against the common deployment misconfiguration that causes Google to
 // receive the frontend URL as redirect_uri. Better Auth builds the OAuth
@@ -62,8 +71,9 @@ export const auth = betterAuth({
   baseURL: authBaseURL,
   basePath: "/api/auth",
 
-  // Frontend origins allowed to initiate/receive auth flows.
-  trustedOrigins: [clientURL, "http://localhost:3000"],
+  // Frontend origins allowed to initiate/receive auth flows. CSRF/state
+  // checks remain enabled; this only defines which destinations are trusted.
+  trustedOrigins,
 
   // On OAuth errors, send users back to the frontend (not the backend domain).
   onAPIError: {
@@ -89,6 +99,9 @@ export const auth = betterAuth({
     accountLinking: {
       enabled: true,
       trustedProviders: ["google"],
+      // Never link a Google account that uses a different email address.
+      // This prevents duplicate/incorrect user identities.
+      allowDifferentEmails: false,
     },
   },
 

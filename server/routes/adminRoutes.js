@@ -9,6 +9,27 @@ import {
 
 const router = express.Router();
 
+const USER_PROJECTION = {
+  id: 1,
+  name: 1,
+  email: 1,
+  role: 1,
+  isPremium: 1,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+function userFilters(userId) {
+  const id = String(userId);
+  const filters = [{ id }, { _id: id }];
+
+  if (ObjectId.isValid(id) && String(new ObjectId(id)) === id) {
+    filters.unshift({ _id: new ObjectId(id) });
+  }
+
+  return filters;
+}
+
 // Get all pending menu items
 router.get(
   "/pending-menu",
@@ -250,6 +271,225 @@ router.patch(
       res.status(500).json({
         success: false,
         message: "Failed to update order status.",
+      });
+    }
+  }
+);
+
+// Overview statistics for the admin dashboard
+router.get("/stats", verifySession, verifyAdmin, async (req, res) => {
+  try {
+    const db = getDB();
+
+    const [users, vendors, customers, admins, pendingItems, orders, revenue] =
+      await Promise.all([
+        db.collection("user").countDocuments({}),
+        db.collection("user").countDocuments({ role: "vendor" }),
+        db.collection("user").countDocuments({ role: "customer" }),
+        db.collection("user").countDocuments({ role: "admin" }),
+        db.collection("menuItems").countDocuments({ status: "pending" }),
+        db.collection("orders").countDocuments({}),
+        db.collection("orders")
+          .aggregate([
+            {
+              $group: {
+                _id: null,
+                total: { $sum: { $ifNull: ["$totalPrice", 0] } },
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        users,
+        vendors,
+        customers,
+        admins,
+        pendingItems,
+        orders,
+        revenue: revenue[0]?.total || 0,
+      },
+    });
+  } catch (error) {
+    console.error("Get admin stats error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load statistics.",
+    });
+  }
+});
+
+// Manage all users (safe projection: no secrets or tokens)
+router.get("/users", verifySession, verifyAdmin, async (req, res) => {
+  try {
+    const users = await getDB()
+      .collection("user")
+      .find({}, { projection: USER_PROJECTION })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      count: users.length,
+      data: users,
+    });
+  } catch (error) {
+    console.error("Get users error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load users.",
+    });
+  }
+});
+
+// Manage vendors
+router.get("/vendors", verifySession, verifyAdmin, async (req, res) => {
+  try {
+    const vendors = await getDB()
+      .collection("user")
+      .find({ role: "vendor" }, { projection: USER_PROJECTION })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+
+    return res.status(200).json({
+      success: true,
+      count: vendors.length,
+      data: vendors,
+    });
+  } catch (error) {
+    console.error("Get vendors error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load vendors.",
+    });
+  }
+});
+
+// Change a user's role. The role body value is validated server-side and the
+// acting admin cannot change their own role.
+router.patch(
+  "/users/:id/role",
+  verifySession,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { role } = req.body;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid user ID.",
+        });
+      }
+
+      if (!["customer", "vendor", "admin"].includes(role)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid role.",
+        });
+      }
+
+      if (String(id) === String(req.user.id)) {
+        return res.status(400).json({
+          success: false,
+          message: "You cannot change your own role.",
+        });
+      }
+
+      const result = await getDB().collection("user").updateOne(
+        { $or: userFilters(id) },
+        {
+          $set: {
+            role,
+            roleUpdatedAt: new Date(),
+            roleUpdatedBy: req.user.id,
+          },
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `User role updated to ${role}.`,
+      });
+    } catch (error) {
+      console.error("Update user role error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to update user role.",
+      });
+    }
+  }
+);
+
+// View premium subscription transactions recorded by the Stripe webhook.
+router.get(
+  "/transactions",
+  verifySession,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const users = await getDB()
+        .collection("user")
+        .find(
+          { stripeSubscriptionId: { $exists: true, $ne: null } },
+          {
+            projection: {
+              id: 1,
+              name: 1,
+              email: 1,
+              isPremium: 1,
+              subscriptionStatus: 1,
+              stripeSubscriptionId: 1,
+              stripeCustomerId: 1,
+              updatedAt: 1,
+            },
+          }
+        )
+        .sort({ updatedAt: -1 })
+        .limit(200)
+        .toArray();
+
+      const transactions = users.map((user) => ({
+        _id: user.stripeSubscriptionId,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        plan: "Vendor Premium",
+        amount: 499,
+        currency: "usd",
+        status: user.subscriptionStatus || "unknown",
+        isPremium: user.isPremium === true,
+        createdAt: user.updatedAt,
+      }));
+
+      return res.status(200).json({
+        success: true,
+        count: transactions.length,
+        data: transactions,
+      });
+    } catch (error) {
+      console.error("Get transactions error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load transactions.",
       });
     }
   }

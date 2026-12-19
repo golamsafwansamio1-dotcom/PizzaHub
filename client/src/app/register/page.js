@@ -3,12 +3,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { authClient } from "@/lib/auth-client";
+
+import { authClient, getSession } from "@/lib/auth-client";
+import { getDashboardPath } from "@/lib/roles";
 
 export default function RegisterPage() {
-  const router = useRouter();
-
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,7 +38,7 @@ export default function RegisterPage() {
     try {
       setLoading(true);
 
-      const { data, error } = await authClient.signUp.email({
+      const { error } = await authClient.signUp.email({
         name,
         email,
         password,
@@ -50,8 +49,18 @@ export default function RegisterPage() {
         return;
       }
 
-      router.push("/");
-      router.refresh();
+      // autoSignIn is enabled on the server. Confirm the session before
+      // navigating so the dashboard never bounces back to /login.
+      const session = await getSession();
+
+      if (!session?.data?.user) {
+        setError("Account created, but login failed. Please login.");
+        return;
+      }
+
+      window.location.assign(
+        getDashboardPath(session.data.user.role || "customer")
+      );
 
     } catch (err) {
       setError("Something went wrong. Please try again.");

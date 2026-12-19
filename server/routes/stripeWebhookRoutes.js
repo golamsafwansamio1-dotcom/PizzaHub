@@ -1,99 +1,40 @@
 import express from "express";
 import Stripe from "stripe";
-import { ObjectId } from "mongodb";
+
 import { getDB } from "../config/db.js";
+import {
+  getUserFilter,
+  PREMIUM_STATUSES,
+  readVendor,
+  writePremiumFromSubscription,
+} from "../utils/subscription.js";
 
 const router = express.Router();
 
-if (!process.env.STRIPE_SECRET_KEY) {
+const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim();
+const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+
+if (!stripeSecretKey) {
   throw new Error("STRIPE_SECRET_KEY is missing from server/.env");
 }
 
-if (!process.env.STRIPE_WEBHOOK_SECRET) {
+if (!stripeWebhookSecret) {
   throw new Error("STRIPE_WEBHOOK_SECRET is missing from server/.env");
 }
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
-// Only these statuses grant Premium. Everything else must never grant access.
-const PREMIUM_STATUSES = new Set(["active", "trialing"]);
+const stripe = new Stripe(stripeSecretKey);
 
 const HANDLED_EVENTS = new Set([
   "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
   "checkout.session.expired",
   "checkout.session.async_payment_failed",
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
   "invoice.payment_failed",
+  "invoice.payment_succeeded",
 ]);
-
-// Better Auth stores the user _id as an ObjectId. Support both ObjectId and
-// string ids so webhook metadata always maps to the same application user.
-function getUserFilters(userId) {
-  const filters = [{ id: userId }, { _id: userId }];
-
-  if (ObjectId.isValid(userId) && String(new ObjectId(userId)) === userId) {
-    filters.unshift({ _id: new ObjectId(userId) });
-  }
-
-  return filters;
-}
-
-function getUserFilter(userId) {
-  return { $or: getUserFilters(userId) };
-}
-
-async function readVendor(userId) {
-  return getDB().collection("user").findOne(getUserFilter(userId));
-}
-
-// Writes Premium state derived only from a Stripe-verified subscription.
-// A stale "not premium" event must not downgrade a newer active subscription.
-async function writePremiumFromSubscription(userId, subscription, customerId) {
-  const existingUser = await readVendor(userId);
-
-  if (!existingUser) {
-    throw new Error(`No user found in MongoDB for Stripe userId: ${userId}`);
-  }
-
-  const isPremium = PREMIUM_STATUSES.has(subscription.status);
-
-  if (
-    !isPremium &&
-    existingUser.stripeSubscriptionId &&
-    existingUser.stripeSubscriptionId !== subscription.id
-  ) {
-    console.log("Ignoring stale non-premium subscription event:", {
-      userId,
-      eventSubscription: subscription.id,
-      currentSubscription: existingUser.stripeSubscriptionId,
-    });
-    return;
-  }
-
-  const update = {
-    isPremium,
-    subscriptionStatus: subscription.status,
-    stripeSubscriptionId: subscription.id,
-    updatedAt: new Date(),
-  };
-
-  if (customerId) {
-    update.stripeCustomerId = customerId;
-  }
-
-  await getDB()
-    .collection("user")
-    .updateOne(getUserFilter(userId), { $set: update });
-
-  console.log("Premium state written:", {
-    userId,
-    subscriptionId: subscription.id,
-    status: subscription.status,
-    isPremium,
-  });
-}
 
 // Failed/expired checkouts must never grant Premium. Only remove access when
 // the vendor does not currently hold another active subscription.
@@ -129,11 +70,19 @@ async function deactivateForFailedCheckout(userId) {
     });
 }
 
-function assertOwnership(subscription, userId) {
-  if (
-    subscription.metadata?.userId !== userId ||
-    subscription.metadata?.plan !== "vendor_premium"
-  ) {
+function assertOwnership(subscription, userId, { allowMissingMetadata = false } = {}) {
+  const subscriptionUserId = subscription.metadata?.userId;
+  const subscriptionPlan = subscription.metadata?.plan;
+  const metadataMissing = !subscriptionUserId && !subscriptionPlan;
+
+  // Checkout-session flows can already prove ownership from the verified
+  // checkout session. Allow a missing subscription metadata object for
+  // resilience, but never allow an explicit mismatch.
+  if (metadataMissing && allowMissingMetadata) {
+    return;
+  }
+
+  if (subscriptionUserId !== userId || subscriptionPlan !== "vendor_premium") {
     throw new Error("Subscription metadata does not match the checkout user");
   }
 }
@@ -141,7 +90,10 @@ function assertOwnership(subscription, userId) {
 async function processEvent(event) {
   const object = event.data.object;
 
-  if (event.type === "checkout.session.completed") {
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
     if (object.mode !== "subscription") {
       return;
     }
@@ -171,7 +123,7 @@ async function processEvent(event) {
     }
 
     const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-    assertOwnership(subscription, userId);
+    assertOwnership(subscription, userId, { allowMissingMetadata: true });
 
     const customerId =
       typeof object.customer === "string"
@@ -219,7 +171,10 @@ async function processEvent(event) {
     return;
   }
 
-  if (event.type === "invoice.payment_failed") {
+  if (
+    event.type === "invoice.payment_failed" ||
+    event.type === "invoice.payment_succeeded"
+  ) {
     const subscriptionId =
       typeof object.subscription === "string"
         ? object.subscription
@@ -286,7 +241,7 @@ router.post(
       event = stripe.webhooks.constructEvent(
         req.body,
         signature,
-        process.env.STRIPE_WEBHOOK_SECRET
+        stripeWebhookSecret
       );
     } catch (error) {
       console.error("Webhook signature error:", error.message);

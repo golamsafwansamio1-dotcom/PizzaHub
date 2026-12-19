@@ -2,12 +2,15 @@
 import express from "express";
 import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
-import { verifySession } from "../middleware/authMiddleware.js";
+import {
+  verifySession,
+  verifyCustomer,
+} from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 // Get Logged-in User's Cart
-router.get("/", verifySession, async (req, res) => {
+router.get("/", verifySession, verifyCustomer, async (req, res) => {
   try {
     const db = getDB();
 
@@ -30,7 +33,7 @@ router.get("/", verifySession, async (req, res) => {
 });
 
 // Add Pizza to Cart
-router.post("/", verifySession, async (req, res) => {
+router.post("/", verifySession, verifyCustomer, async (req, res) => {
   try {
     const { menuItemId, quantity } = req.body;
 
@@ -120,7 +123,7 @@ router.post("/", verifySession, async (req, res) => {
 });
 
 // Update Exact Item Quantity
-router.patch("/:menuItemId", verifySession, async (req, res) => {
+router.patch("/:menuItemId", verifySession, verifyCustomer, async (req, res) => {
   try {
     const { menuItemId } = req.params;
     const { quantity } = req.body;
@@ -182,7 +185,7 @@ router.patch("/:menuItemId", verifySession, async (req, res) => {
 });
 
 // Remove Single Item From Cart
-router.delete("/:menuItemId", verifySession, async (req, res) => {
+router.delete("/:menuItemId", verifySession, verifyCustomer, async (req, res) => {
   try {
     const { menuItemId } = req.params;
 
@@ -229,7 +232,7 @@ router.delete("/:menuItemId", verifySession, async (req, res) => {
 });
 
 // Clear Entire Cart
-router.delete("/", verifySession, async (req, res) => {
+router.delete("/", verifySession, verifyCustomer, async (req, res) => {
   try {
     const db = getDB();
 

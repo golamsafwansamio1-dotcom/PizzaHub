@@ -47,6 +47,22 @@ app.use(
   })
 );
 
+// Ensure the database is ready for every request, including Better Auth and
+// serverless invocations where app.listen() is never called.
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    console.error("Database bootstrap failed:", error.message);
+
+    return res.status(503).json({
+      success: false,
+      message: "Database is temporarily unavailable.",
+    });
+  }
+});
+
 // Better Auth
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
@@ -98,6 +114,11 @@ app.use((req, res) => {
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
+  // Vercel imports this app; it must not open its own listening socket.
+  if (process.env.VERCEL === "1") {
+    return;
+  }
+
   try {
     await connectDB();
 
@@ -113,3 +134,5 @@ const startServer = async () => {
 };
 
 startServer();
+
+export default app;

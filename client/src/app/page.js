@@ -1,12 +1,11 @@
 
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/auth-client";
-
-const API_URL = process.env.NEXT_PUBLIC_SERVER_URL;
+import { SERVER_URL as API_URL } from "@/lib/config";
 
 export default function Home() {
   const router = useRouter();
@@ -20,49 +19,10 @@ export default function Home() {
   const [selectedLocation, setSelectedLocation] = useState("All Locations");
   const [sortOrder, setSortOrder] = useState("default");
 
-  const [cartCount, setCartCount] = useState(0);
   const [cartMessage, setCartMessage] = useState("");
   const [addingItem, setAddingItem] = useState("");
 
   const { data: session, isPending } = useSession();
-
-  // Load Cart Count From MongoDB
-  const updateCartCount = useCallback(async () => {
-    if (!session?.user) {
-      setCartCount(0);
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_URL}/api/cart`, {
-        method: "GET",
-        credentials: "include",
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to load cart.");
-      }
-
-      const result = await response.json();
-      const items = result.data || [];
-
-      const count = items.reduce(
-        (total, item) => total + Number(item.quantity || 0),
-        0
-      );
-
-      setCartCount(count);
-    } catch (error) {
-      console.error("Cart count error:", error);
-      setCartCount(0);
-    }
-  }, [session]);
-
-  useEffect(() => {
-    if (!isPending) {
-      updateCartCount();
-    }
-  }, [isPending, updateCartCount]);
 
   // Add Pizza To MongoDB Cart
   const addToCart = async (pizza) => {
@@ -94,7 +54,8 @@ export default function Home() {
         throw new Error(result.message || "Unable to add item.");
       }
 
-      await updateCartCount();
+      // Let the shared navbar refresh its cart badge instantly.
+      window.dispatchEvent(new Event("pizzahub:cart-changed"));
 
       setCartMessage(`${pizza.itemName} added to cart!`);
 
@@ -203,88 +164,6 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-[#fffaf4] text-gray-900">
-
-      {/* Navbar */}
-      <nav className="sticky top-0 z-50 border-b border-orange-100 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-4">
-
-          <Link href="/" className="text-2xl font-extrabold text-orange-600">
-            🍕 PizzaHub
-          </Link>
-
-          <div className="hidden items-center gap-6 font-medium md:flex">
-            <Link href="/" className="text-orange-600">Home</Link>
-            <a href="#categories" className="hover:text-orange-600">Categories</a>
-            <a href="#pizzas" className="hover:text-orange-600">Our Pizza</a>
-            <a href="#about" className="hover:text-orange-600">About</a>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-
-            <Link
-              href="/cart"
-              className="rounded-full border border-orange-500 px-4 py-2 font-semibold text-orange-600 hover:bg-orange-50"
-            >
-              🛒 Cart ({cartCount})
-            </Link>
-
-            {!isPending && session?.user?.role === "admin" && (
-              <Link
-                href="/admin/dashboard"
-                className="rounded-full bg-orange-600 px-4 py-2 font-semibold text-white hover:bg-orange-700"
-              >
-                Admin Dashboard
-              </Link>
-            )}
-
-            {!isPending && session?.user?.role === "vendor" && (
-              <Link
-                href="/vendor/dashboard"
-                className="rounded-full bg-orange-600 px-4 py-2 font-semibold text-white hover:bg-orange-700"
-              >
-                Vendor Dashboard
-              </Link>
-            )}
-
-            {!isPending && session?.user?.role === "customer" && (
-              <Link
-                href="/my-orders"
-                className="rounded-full border border-orange-500 px-4 py-2 font-semibold text-orange-600 hover:bg-orange-50"
-              >
-                My Orders
-              </Link>
-            )}
-
-            {!isPending && !session?.user && (
-              <>
-                <Link
-                  href="/login"
-                  className="rounded-full border border-orange-500 px-5 py-2 font-semibold text-orange-600 hover:bg-orange-50"
-                >
-                  Login
-                </Link>
-
-                <Link
-                  href="/register"
-                  className="hidden rounded-full bg-orange-600 px-5 py-2 font-semibold text-white hover:bg-orange-700 sm:block"
-                >
-                  Sign Up
-                </Link>
-              </>
-            )}
-
-            {!isPending && session?.user && (
-              <Link
-                href="/logout"
-                className="rounded-full border border-red-500 px-5 py-2 font-semibold text-red-600 hover:bg-red-50"
-              >
-                Logout
-              </Link>
-            )}
-
-          </div>
-        </div>
-      </nav>
 
       {/* Cart Message */}
       {cartMessage && (

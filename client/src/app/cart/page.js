@@ -1,11 +1,10 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/lib/auth-client";
-
-const API_URL = process.env.NEXT_PUBLIC_SERVER_URL;
+import { SERVER_URL as API_URL } from "@/lib/config";
 
 export default function CartPage() {
   const { data: session, isPending } = useSession();
@@ -17,7 +16,7 @@ export default function CartPage() {
   const [updatingItemId, setUpdatingItemId] = useState("");
 
   // Load Cart From MongoDB
-  const loadCart = async () => {
+  const loadCart = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
@@ -40,19 +39,21 @@ export default function CartPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   // Load Cart After Login
   useEffect(() => {
-    if (!isPending) {
-      if (session?.user) {
-        loadCart();
-      } else {
-        setCart([]);
-        setLoading(false);
+    queueMicrotask(() => {
+      if (!isPending) {
+        if (session?.user) {
+          loadCart();
+        } else {
+          setCart([]);
+          setLoading(false);
+        }
       }
-    }
-  }, [session, isPending]);
+    });
+  }, [session, isPending, loadCart]);
 
   // Update Cart Quantity
   const updateQuantity = async (item, newQuantity) => {
@@ -87,8 +88,9 @@ export default function CartPage() {
         throw new Error(result.message || "Failed to update quantity.");
       }
 
-      // Reload latest cart
+      // Reload latest cart and refresh the shared navbar badge
       await loadCart();
+      window.dispatchEvent(new Event("pizzahub:cart-changed"));
     } catch (err) {
       console.error("Update quantity error:", err);
       setError(err.message || "Unable to update quantity.");
@@ -123,6 +125,7 @@ export default function CartPage() {
       );
 
       setMessage("Item removed from cart.");
+      window.dispatchEvent(new Event("pizzahub:cart-changed"));
       setTimeout(() => setMessage(""), 2000);
     } catch (err) {
       console.error("Remove item error:", err);
@@ -148,6 +151,7 @@ export default function CartPage() {
 
       setCart([]);
       setMessage("Cart cleared successfully.");
+      window.dispatchEvent(new Event("pizzahub:cart-changed"));
       setTimeout(() => setMessage(""), 2000);
     } catch (err) {
       console.error("Clear cart error:", err);
@@ -199,6 +203,19 @@ export default function CartPage() {
         >
           Back to Home
         </Link>
+      </div>
+    );
+  }
+
+  if (session.user.role !== "customer") {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-gray-100 px-5">
+        <h1 className="text-2xl font-bold text-gray-800">
+          Cart is for Customers
+        </h1>
+        <p className="text-gray-500">
+          Please use a Customer account to place orders.
+        </p>
       </div>
     );
   }
